@@ -1,4 +1,5 @@
 import os
+from datetime import datetime, timedelta, timezone
 from typing import Annotated
 from fastapi import FastAPI, HTTPException, Request, Depends, status
 from fastapi.responses import HTMLResponse
@@ -42,7 +43,7 @@ System demonstruje kluczowe mechanizmy obronne:
 * **Polityka silnych haseł (NIST SP 800-63B)**: min. 10 znaków, cyfra, mała/duża litera, znak specjalny oraz blokada 10 000 najpopularniejszych haseł.
 * **Uwierzytelnianie tokenowe (JWT)**: podpis HMAC-SHA256 z czasem ważności.
 * **Kontrola dostępu (RBAC)**: separacja uprawnień użytkownika (`user`) i administratora (`admin`).
-* **Ochrona przed atakiem Brute-Force**: natychmiastowa blokada konta po 3 nieudanych próbach.
+* **Ochrona przed atakiem Brute-Force**: czasowa blokada konta na 20 minut po 3 nieudanych próbach.
 * **Integralny Dziennik Audytowy**: rejestracja wszystkich zdarzeń bezpieczeństwa w pliku `logs/audit.log`.
 """,
     version="1.0.0",
@@ -432,13 +433,13 @@ def register_alias(user: UserAuth, request: Request):
     "/logowanie",
     tags=["1. Uwierzytelnianie i Rejestracja"],
     summary="Logowanie użytkownika i generowanie tokenu JWT",
-    description="Weryfikuje tożsamość. Blokada konta następuje po 3 nieudanych próbach.",
+    description="Weryfikuje tożsamość. Blokada konta na 20 minut następuje po 3 nieudanych próbach.",
     response_model=TokenOdpowiedz,
     status_code=status.HTTP_200_OK,
     responses={
         200: {"model": TokenOdpowiedz, "description": "Pomyślne uwierzytelnienie"},
         401: {"model": KomunikatBledu, "description": "Błędne poświadczenia"},
-        403: {"model": KomunikatBledu, "description": "Blokada konta po Brute-Force"}
+        403: {"model": KomunikatBledu, "description": "Czasowa blokada konta (20 min) po Brute-Force"}
     }
 )
 def logowanie(user: UserAuth, request: Request):
@@ -453,19 +454,54 @@ def logowanie(user: UserAuth, request: Request):
         log_event(ip, "LOGIN", user.username, "FAILED", "Nieznana nazwa uzytkownika")
         raise HTTPException(status_code=401, detail="Błędny login lub hasło")
 
+    now = datetime.now(timezone.utc)
+
     if row["is_locked"]:
-        conn.close()
-        log_event(ip, "LOGIN", user.username, "DENIED", "Konto jest zablokowane")
-        raise HTTPException(status_code=403, detail="Konto zablokowane wskutek zbyt wielu błędnych prób")
+        locked_until_str = row["locked_until"]
+        if locked_until_str:
+            locked_until = datetime.fromisoformat(locked_until_str)
+            if now >= locked_until:
+                # Czas blokady minął – odblokowujemy konto
+                cursor.execute(
+                    "UPDATE users SET is_locked = 0, failed_attempts = 0, locked_until = NULL WHERE id = ?",
+                    (row["id"],)
+                )
+                conn.commit()
+            else:
+                remaining_minutes = max(1, int((locked_until - now).total_seconds() // 60) + 1)
+                conn.close()
+                log_event(ip, "LOGIN", user.username, "DENIED", f"Konto zablokowane na 20 minut (pozostalo {remaining_minutes} min)")
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Zbyt wiele nieudanych prób logowania. Konto zostało zablokowane na 20 minut (pozostało ok. {remaining_minutes} min)."
+                )
+        else:
+            # Kompatybilność wsteczna ze starymi blokadami sprzed migracji
+            locked_until = now + timedelta(minutes=20)
+            cursor.execute("UPDATE users SET locked_until = ? WHERE id = ?", (locked_until.isoformat(), row["id"]))
+            conn.commit()
+            conn.close()
+            log_event(ip, "LOGIN", user.username, "DENIED", "Konto zablokowane na 20 minut")
+            raise HTTPException(
+                status_code=403,
+                detail="Zbyt wiele nieudanych prób logowania. Konto zostało zablokowane na 20 minut."
+            )
 
     if not verify_password(user.password, row["password_hash"]):
         failed = row["failed_attempts"] + 1
         if failed >= 3:
-            cursor.execute("UPDATE users SET failed_attempts = ?, is_locked = 1 WHERE id = ?", (failed, row["id"]))
+            locked_until = now + timedelta(minutes=20)
+            cursor.execute(
+                "UPDATE users SET failed_attempts = ?, is_locked = 1, locked_until = ? WHERE id = ?",
+                (failed, locked_until.isoformat(), row["id"])
+            )
             conn.commit()
             conn.close()
-            log_event(ip, "ACCOUNT_LOCKED", user.username, "TRIGGERED", f"Przekroczono limit nieudanych prob: {failed}")
-            raise HTTPException(status_code=403, detail="Konto zablokowane wskutek zbyt wielu błędnych prób")
+            log_event(ip, "ACCOUNT_LOCKED", user.username, "TRIGGERED", f"Blokada konta na 20 minut po {failed} nieudanych probach")
+            raise HTTPException(
+                status_code=403,
+                detail="Zbyt wiele nieudanych prób logowania. Konto zostało zablokowane na 20 minut."
+            )
         else:
             cursor.execute("UPDATE users SET failed_attempts = ? WHERE id = ?", (failed, row["id"]))
             conn.commit()
@@ -473,7 +509,7 @@ def logowanie(user: UserAuth, request: Request):
             log_event(ip, "LOGIN", user.username, "FAILED", f"Bledne haslo (proba {failed}/3)")
             raise HTTPException(status_code=401, detail="Błędny login lub hasło")
 
-    cursor.execute("UPDATE users SET failed_attempts = 0 WHERE id = ?", (row["id"],))
+    cursor.execute("UPDATE users SET failed_attempts = 0, is_locked = 0, locked_until = NULL WHERE id = ?", (row["id"],))
     conn.commit()
     conn.close()
 
