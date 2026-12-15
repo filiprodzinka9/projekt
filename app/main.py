@@ -19,11 +19,10 @@ from app.logger import log_event
 os.makedirs("logs", exist_ok=True)
 init_db()
 
-# --- METADANE SEKCJI W JĘZYKU POLSKIM ---
 tags_metadata = [
     {
         "name": "1. Uwierzytelnianie i Rejestracja",
-        "description": "Zarządzanie tożsamością: rejestracja z wymuszeniem silnego hasła, logowanie JWT oraz ochrona przed Brute-Force.",
+        "description": "Zarządzanie tożsamością: rejestracja z wymuszeniem silnego hasła (NIST SP 800-63B), logowanie JWT oraz ochrona przed Brute-Force.",
     },
     {
         "name": "2. Kontrola Dostępu (RBAC)",
@@ -40,7 +39,7 @@ app = FastAPI(
     description="""
 ### Projekt Laboratoryjny: Bezpieczeństwo Aplikacji Webowych
 System demonstruje kluczowe mechanizmy obronne:
-* **Polityka silnych haseł**: min. 8 znaków, cyfra, mała/duża litera, znak specjalny.
+* **Polityka silnych haseł (NIST SP 800-63B)**: min. 10 znaków, cyfra, mała/duża litera, znak specjalny oraz blokada 10 000 najpopularniejszych haseł.
 * **Uwierzytelnianie tokenowe (JWT)**: podpis HMAC-SHA256 z czasem ważności.
 * **Kontrola dostępu (RBAC)**: separacja uprawnień użytkownika (`user`) i administratora (`admin`).
 * **Ochrona przed atakiem Brute-Force**: natychmiastowa blokada konta po 3 nieudanych próbach.
@@ -48,7 +47,7 @@ System demonstruje kluczowe mechanizmy obronne:
 """,
     version="1.0.0",
     openapi_tags=tags_metadata,
-    docs_url=None,   # Wyłączamy domyślny angielski Swagger, aby podpiąć wersję spolszczoną
+    docs_url=None,
     redoc_url=None,
 )
 
@@ -81,7 +80,6 @@ async def visual_interface():
     </head>
     <body class="bg-dark-900 text-slate-100 min-h-screen font-sans antialiased flex flex-col justify-between">
         
-        <!-- Pasek nawigacji -->
         <header class="border-b border-slate-800 bg-dark-800/80 backdrop-blur sticky top-0 z-50">
             <div class="max-w-6xl mx-auto px-6 py-4 flex justify-between items-center">
                 <div class="flex items-center space-x-3">
@@ -107,13 +105,10 @@ async def visual_interface():
             </div>
         </header>
 
-        <!-- Główny kontener -->
         <main class="max-w-6xl mx-auto px-6 py-8 flex-1 grid grid-cols-1 lg:grid-cols-12 gap-8 w-full">
             
-            <!-- Lewa kolumna: Formularze -->
             <div class="lg:col-span-7 space-y-6">
                 
-                <!-- Karta: Rejestracja i Logowanie -->
                 <div class="bg-dark-800 rounded-2xl border border-slate-800 p-6 shadow-xl">
                     <div class="flex border-b border-slate-700 mb-6">
                         <button id="tab-login" onclick="switchTab('login')" class="pb-3 px-4 font-semibold text-sky-400 border-b-2 border-sky-400 transition">
@@ -143,10 +138,14 @@ async def visual_interface():
                                     <i class="fa-solid fa-lock text-sm"></i>
                                 </span>
                                 <input type="password" id="password" required value="B3zpi3czn3997@" placeholder="Wpisz hasło..." 
-                                    class="w-full bg-slate-900 border border-slate-700 rounded-xl pl-10 pr-4 py-2.5 text-sm focus:border-sky-500 focus:ring-1 focus:ring-sky-500 outline-none transition text-slate-200">
+                                    class="w-full bg-slate-900 border border-slate-700 rounded-xl pl-10 pr-11 py-2.5 text-sm focus:border-sky-500 focus:ring-1 focus:ring-sky-500 outline-none transition text-slate-200">
+                                <button type="button" onclick="togglePasswordVisibility()" title="Pokaż / ukryj hasło"
+                                    class="absolute inset-y-0 right-0 flex items-center pr-3.5 text-slate-400 hover:text-sky-400 transition focus:outline-none">
+                                    <i id="eye-icon" class="fa-solid fa-eye text-sm"></i>
+                                </button>
                             </div>
                             <p id="password-hint" class="text-xs text-slate-400 mt-2 hidden">
-                                <i class="fa-solid fa-circle-info text-sky-400 mr-1"></i> Wymogi: min. 8 znaków, cyfra, duża litera i znak specjalny.
+                                <i class="fa-solid fa-circle-info text-sky-400 mr-1"></i> Wymogi (NIST): min. 10 znaków, cyfra, duża litera, znak specjalny oraz brak na liście 10 000 popularnych haseł.
                             </p>
                         </div>
 
@@ -157,8 +156,6 @@ async def visual_interface():
                         </button>
                     </form>
                 </div>
-
-                <!-- Karta: Panel Administratora (Test RBAC) -->
                 <div class="bg-dark-800 rounded-2xl border border-slate-800 p-6 shadow-xl relative overflow-hidden">
                     <div class="flex items-center justify-between mb-4">
                         <div class="flex items-center space-x-3">
@@ -183,10 +180,8 @@ async def visual_interface():
 
             </div>
 
-            <!-- Prawa kolumna: Aktywny Token i Odpowiedzi -->
             <div class="lg:col-span-5 space-y-6">
                 
-                <!-- Karta: Token sesyjny JWT -->
                 <div class="bg-dark-800 rounded-2xl border border-slate-800 p-6 shadow-xl">
                     <div class="flex items-center justify-between mb-3">
                         <h3 class="text-xs font-semibold text-slate-400 uppercase tracking-wider">
@@ -204,7 +199,6 @@ async def visual_interface():
                     </div>
                 </div>
 
-                <!-- Karta: Odpowiedź serwera (Live status) -->
                 <div class="bg-dark-800 rounded-2xl border border-slate-800 p-6 shadow-xl">
                     <div class="flex items-center justify-between mb-3">
                         <h3 class="text-xs font-semibold text-slate-400 uppercase tracking-wider">
@@ -223,10 +217,23 @@ async def visual_interface():
             Projekt zespołowy: Bezpieczna aplikacja logowania (Zero Trust) • Politechnika / Uniwersytet 2026
         </footer>
 
-        <!-- Logika JavaScript -->
         <script>
             let currentTab = 'login';
             let savedToken = null;
+
+            function togglePasswordVisibility() {
+                const pwdInput = document.getElementById('password');
+                const eyeIcon = document.getElementById('eye-icon');
+                if (pwdInput.type === 'password') {
+                    pwdInput.type = 'text';
+                    eyeIcon.classList.remove('fa-eye');
+                    eyeIcon.classList.add('fa-eye-slash');
+                } else {
+                    pwdInput.type = 'password';
+                    eyeIcon.classList.remove('fa-eye-slash');
+                    eyeIcon.classList.add('fa-eye');
+                }
+            }
 
             function switchTab(tab) {
                 currentTab = tab;
@@ -270,7 +277,6 @@ async def visual_interface():
                         document.getElementById('jwt-badge').innerText = "Ważny token";
                         document.getElementById('jwt-badge').className = "text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30";
                         
-                        // Rozkodowanie JWT bez biblioteki
                         const payload = JSON.parse(atob(savedToken.split('.')[1]));
                         document.getElementById('jwt-sub').innerText = payload.sub;
                         document.getElementById('jwt-role').innerText = payload.role;
@@ -339,7 +345,7 @@ class UserAuth(BaseModel):
     )
     password: str = Field(
         ...,
-        description="Hasło użytkownika (min. 8 znaków, wielka/mała litera, cyfra, znak specjalny)",
+        description="Hasło użytkownika (min. 10 znaków, wielka/mała litera, cyfra, znak specjalny, spoza listy 10k najpopularniejszych haseł)",
         json_schema_extra={"example": "B3zpi3czn3997@"}
     )
 
@@ -366,8 +372,6 @@ class AdminDashboardOdpowiedz(BaseModel):
     komunikat: str = Field(json_schema_extra={"example": "Witaj w panelu administratora, admin!"})
     poufne_dane: str = Field(json_schema_extra={"example": "Raport Zero Trust: 100% sprawności, brak incydentów w sieci."})
 
-
-# --- ENDPOINTY Z POLSKIMI ŚCIEŻKAMI ---
 
 @app.get(
     "/",
@@ -399,7 +403,7 @@ def rejestracja(user: UserAuth, request: Request):
         log_event(ip, "REGISTER", user.username, "FAILED", "Haslo nie spelnia wymogow polityki bezpieczenstwa")
         raise HTTPException(
             status_code=400,
-            detail="Hasło nie spełnia wymogów (min. 8 znaków, wielka/mała litera, cyfra, znak specjalny)"
+            detail="Hasło nie spełnia wymogów (min. 10 znaków, wielka/mała litera, cyfra, znak specjalny oraz zakaz 10 000 najpopularniejszych haseł)"
         )
 
     conn = get_db()
@@ -419,7 +423,6 @@ def rejestracja(user: UserAuth, request: Request):
     return {"status": "Sukces", "detail": f"Użytkownik '{user.username}' został zarejestrowany pomyślnie"}
 
 
-# Alias dla kompatybilności wstecznej (działa cicho pod maską)
 @app.post("/register", include_in_schema=False)
 def register_alias(user: UserAuth, request: Request):
     return rejestracja(user, request)
@@ -474,12 +477,11 @@ def logowanie(user: UserAuth, request: Request):
     conn.commit()
     conn.close()
 
-    token = create_access_token({"sub": row["username"], "role": row["role"]})
+    token = create_access_token(row["username"], row["role"])
     log_event(ip, "LOGIN", user.username, "SUCCESS", f"Udane logowanie (rola={row['role']})")
     return {"access_token": token, "token_type": "bearer"}
 
 
-# Alias dla kompatybilności wstecznej (dla test_rbac.py)
 @app.post("/login", include_in_schema=False)
 def login_alias(user: UserAuth, request: Request):
     return logowanie(user, request)
