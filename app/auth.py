@@ -1,13 +1,31 @@
 import re
 import datetime
+from pathlib import Path
 import jwt
 import bcrypt
 
 SECRET_KEY = "super_tajny_klucz_zero_trust_do_laboratorium"
 ALGORITHM = "HS256"
 
+BLACKLIST_PATH = Path(__file__).resolve().parent.parent / "common_passwords.txt"
+COMMON_PASSWORDS: set[str] = set()
+
+if BLACKLIST_PATH.exists():
+    with open(BLACKLIST_PATH, "r", encoding="utf-8", errors="ignore") as f:
+        COMMON_PASSWORDS = {line.strip().lower() for line in f if line.strip()}
+
+
 def validate_password_strength(password: str) -> bool:
-    if len(password) < 8:
+    pwd_lower = password.lower()
+
+    if pwd_lower in COMMON_PASSWORDS:
+        return False
+
+    stripped_core = re.sub(r"^[^a-zA-Z]+|[^a-zA-Z]+$", "", pwd_lower)
+    if stripped_core and len(stripped_core) >= 5 and stripped_core in COMMON_PASSWORDS:
+        return False
+
+    if len(password) < 10:
         return False
     if not re.search(r"[A-Z]", password):
         return False
@@ -19,9 +37,11 @@ def validate_password_strength(password: str) -> bool:
         return False
     return True
 
+
 def hash_password(password: str) -> str:
     salt = bcrypt.gensalt()
     return bcrypt.hashpw(password.encode("utf-8"), salt).decode("utf-8")
+
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     try:
@@ -29,8 +49,8 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     except Exception:
         return False
 
+
 def create_access_token(username: str, role: str) -> str:
-    # Ustawienie wygasania tokenu za 60 minut w czasie UTC
     expire = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=60)
     payload = {
         "sub": username,
@@ -38,6 +58,7 @@ def create_access_token(username: str, role: str) -> str:
         "exp": expire
     }
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+
 
 def decode_token(token: str) -> dict:
     return jwt.decode(
